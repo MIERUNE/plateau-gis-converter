@@ -16,3 +16,58 @@ fn test_run_cmd() {
         .assert();
     assert.success();
 }
+
+/// An input file without any XML element (e.g. an empty file) must fail instead of hanging.
+#[test]
+fn test_run_cmd_fails_on_empty_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = dir.path().join("empty.gml");
+    std::fs::write(&empty, b"").unwrap();
+
+    let mut cmd = cargo_bin_cmd!("nusamai");
+    let assert = cmd
+        .arg(&empty)
+        .arg("--sink")
+        .arg("geojson")
+        .arg("--output")
+        .arg(dir.path().join("out"))
+        .timeout(std::time::Duration::from_secs(30))
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+    assert!(
+        stderr.contains("Fatal error"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+/// The rename rules in tests/rules.json must actually be applied to the output.
+/// (Keys need a namespace prefix such as `gml:name` or `*:name`; bare keys match nothing.)
+#[test]
+fn test_run_cmd_rules_rename_is_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let mut cmd = cargo_bin_cmd!("nusamai");
+    cmd.arg("../nusamai-plateau/tests/data/yokosuka-shi/udx/bldg/52397519_bldg_6697_op.gml")
+        .arg("--sink")
+        .arg("geojson")
+        .arg("--output")
+        .arg(&out)
+        .arg("--rules")
+        .arg("./tests/rules.json")
+        .assert()
+        .success();
+
+    let geojson: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(out.join("Building.geojson")).unwrap()).unwrap();
+    let props = geojson["features"][0]["properties"].as_object().unwrap();
+    for renamed in ["名前", "高さ"] {
+        assert!(
+            props.contains_key(renamed),
+            "{renamed} not found: {props:?}"
+        );
+    }
+    for original in ["name", "measuredHeight"] {
+        assert!(!props.contains_key(original), "{original} was not renamed");
+    }
+}

@@ -1,12 +1,12 @@
 {
     "rename": {
-        "buildingIDAttribute": "建物ID",
-        "address": "住所",
-        "buildingDataQualityAttribute": "データ品質",
-        "buildingDetailAttribute": "建物詳細",
-        "genericAttribute": "ジェネリック",
-        "measuredHeight": "高さ",
-        "buildingDisasterRiskAttribute": "災害リスク",
-        "name": "名前"
+        "uro:buildingIDAttribute": "建物ID",
+        "bldg:address": "住所",
+        "uro:buildingDataQualityAttribute": "データ品質",
+        "uro:buildingDetailAttribute": "建物詳細",
+        "gen:genericAttribute": "ジェネリック",
+        "bldg:measuredHeight": "高さ",
+        "uro:buildingDisasterRiskAttribute": "災害リスク",
+        "gml:name": "名前"
     }
 }
