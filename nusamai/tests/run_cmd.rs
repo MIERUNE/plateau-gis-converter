@@ -60,14 +60,18 @@ fn test_run_cmd_rules_rename_is_applied() {
 
     let geojson: serde_json::Value =
         serde_json::from_slice(&std::fs::read(out.join("Building.geojson")).unwrap()).unwrap();
-    let props = geojson["features"][0]["properties"].as_object().unwrap();
+    // Check all features: the output order is not deterministic (parallel processing),
+    // and not every building has every attribute.
+    let features = geojson["features"].as_array().unwrap();
+    let has_key = |key: &str| {
+        features
+            .iter()
+            .any(|f| f["properties"].as_object().unwrap().contains_key(key))
+    };
     for renamed in ["名前", "高さ"] {
-        assert!(
-            props.contains_key(renamed),
-            "{renamed} not found: {props:?}"
-        );
+        assert!(has_key(renamed), "{renamed} not found in any feature");
     }
     for original in ["name", "measuredHeight"] {
-        assert!(!props.contains_key(original), "{original} was not renamed");
+        assert!(!has_key(original), "{original} was not renamed");
     }
 }
