@@ -144,6 +144,12 @@ impl<'a> CityGmlReader<'a> {
                         path_start: 0,
                     });
                 }
+                Ok(Event::Eof) => {
+                    // e.g. an empty file or a file with only an XML declaration or comments
+                    return Err(ParseError::SchemaViolation(
+                        "No root element found".to_string(),
+                    ));
+                }
                 Ok(_) => (),
                 Err(e) => return Err(e.into()),
             }
