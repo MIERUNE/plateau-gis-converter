@@ -96,7 +96,7 @@ fn include_commands(mut words: &[u32], bounds: &mut Option<[i64; 4]>) -> Result<
         }
         let (params, rest) = words.split_at(count * 2);
         words = rest;
-        for d in params.chunks_exact(2) {
+        for d in params.as_chunks::<2>().0 {
             for (coord, &v) in cursor.iter_mut().zip(d) {
                 *coord += i64::from(v >> 1) ^ -i64::from(v & 1);
             }
@@ -152,8 +152,8 @@ impl Inventory {
             l.maxzoom = l.maxzoom.max(z);
             let mut local = None;
             for f in &layer.features {
-                let tags = f.tags.chunks_exact(2);
-                if !tags.remainder().is_empty() {
+                let (tags, remainder) = f.tags.as_chunks::<2>();
+                if !remainder.is_empty() {
                     return Err(invalid("unpaired MVT tag"));
                 }
                 for pair in tags {
@@ -506,5 +506,162 @@ mod tests {
         publish(root, &feedback).unwrap();
         assert_eq!(read(root)["vector_layers"].as_array().unwrap().len(), 2);
         assert_eq!(read(root)["minzoom"], 1);
+    }
+
+    #[test]
+    fn invalidation_reports_io_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        invalidate(root).unwrap();
+        fs::create_dir(root.join(NAME)).unwrap();
+        assert!(matches!(invalidate(root), Err(PipelineError::IoError(_))));
+        assert!(root.join(NAME).is_dir());
+    }
+
+    #[test]
+    fn empty_layers_are_not_advertised() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (_watch, feedback, _cancel) = watcher();
+        let mut t = tile(
+            "present",
+            Value {
+                uint_value: Some(10),
+                ..Default::default()
+            },
+        );
+        let mut empty = t.layers[0].clone();
+        empty.name = "empty".into();
+        empty.features.clear();
+        t.layers.push(empty);
+        write_tile(root, 1, 1, 0, &t);
+        publish(root, &feedback).unwrap();
+        let metadata = read(root);
+        assert_eq!(metadata["vector_layers"].as_array().unwrap().len(), 1);
+        assert_eq!(metadata["vector_layers"][0]["id"], "present");
+    }
+
+    #[test]
+    fn invalid_tile_fields_fail_without_publishing_metadata() {
+        let t = tile(
+            "test",
+            Value {
+                bool_value: Some(true),
+                ..Default::default()
+            },
+        );
+        let mut bad_version = t.clone();
+        bad_version.layers[0].version = 1;
+        let mut zero_extent = t.clone();
+        zero_extent.layers[0].extent = Some(0);
+        let mut unpaired_tag = t.clone();
+        unpaired_tag.layers[0].features[0].tags.push(0);
+        let mut missing_value = t.clone();
+        missing_value.layers[0].features[0].tags = vec![0, 1];
+        let mut missing_coordinates = t.clone();
+        missing_coordinates.layers[0].features[0].geometry.clear();
+        for (bad, expected) in [
+            (bad_version, "expected an MVT version 2 layer"),
+            (zero_extent, "MVT extent is zero"),
+            (unpaired_tag, "unpaired MVT tag"),
+            (missing_value, "MVT value index out of range"),
+            (missing_coordinates, "MVT feature has no coordinates"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let (_watch, feedback, _cancel) = watcher();
+            write_tile(root, 2, 2, 1, &t);
+            write_tile(root, 2, 2, 2, &bad);
+            let error = publish(root, &feedback).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+            assert!(!root.join(NAME).exists());
+        }
+    }
+
+    #[test]
+    fn irrelevant_directories_ignored_but_nonregular_tile_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (_watch, feedback, _cancel) = watcher();
+        let t = tile(
+            "roads",
+            Value {
+                uint_value: Some(1),
+                ..Default::default()
+            },
+        );
+        write_tile(root, 2, 2, 1, &t);
+        fs::write(root.join("3"), b"not a zoom directory").unwrap();
+        fs::create_dir(root.join("2/4")).unwrap(); // outside the 2/0..4 column range
+        fs::write(root.join("2/1"), b"not a column directory").unwrap();
+        fs::create_dir(root.join("2/notes")).unwrap();
+        publish(root, &feedback).unwrap();
+        assert_eq!(read(root)["vector_layers"].as_array().unwrap().len(), 1);
+        invalidate(root).unwrap();
+        fs::create_dir(root.join("2/2/2.pbf")).unwrap();
+        let error = publish(root, &feedback).unwrap_err().to_string();
+        assert!(error.contains("expected regular MVT file"), "{error}");
+        assert!(!root.join(NAME).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_zoom_and_column_paths_are_not_traversed() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (_watch, feedback, _cancel) = watcher();
+        let external = tempfile::tempdir().unwrap();
+        symlink(external.path(), root.join("2")).unwrap();
+        let error = publish(root, &feedback).unwrap_err().to_string();
+        assert!(error.contains("symlink in XYZ zoom path"), "{error}");
+        assert!(!root.join(NAME).exists());
+        fs::remove_file(root.join("2")).unwrap();
+        fs::create_dir(root.join("2")).unwrap();
+        symlink(external.path(), root.join("2/1")).unwrap();
+        let error = publish(root, &feedback).unwrap_err().to_string();
+        assert!(error.contains("symlink in XYZ column path"), "{error}");
+        assert!(!root.join(NAME).exists());
+    }
+
+    #[test]
+    fn serialization_reports_missing_inventory_and_write_error() {
+        let mut output = Vec::new();
+        let bounds_only = Inventory {
+            bounds: Some([-180., -85., 180., 85.]),
+            ..Default::default()
+        };
+        let error = bounds_only.write(&mut output).unwrap_err().to_string();
+        assert!(error.contains("no MVT vertices"), "{error}");
+        assert!(output.is_empty());
+        let without_layers = Inventory {
+            bounds: Some([-180., -85., 180., 85.]),
+            geometry_bounds: Some([0., 0., 1., 1.]),
+            ..Default::default()
+        };
+        let error = without_layers.write(&mut output).unwrap_err().to_string();
+        assert!(error.contains("no MVT layers"), "{error}");
+        assert!(output.is_empty());
+
+        struct RefusingWriter;
+        impl Write for RefusingWriter {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("test destination write failed"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut inv = Inventory::default();
+        let t = tile(
+            "roads",
+            Value {
+                uint_value: Some(1),
+                ..Default::default()
+            },
+        );
+        inv.observe(1, 1, 0, &t.encode_to_vec()).unwrap();
+        let error = inv.write(&mut RefusingWriter).unwrap_err().to_string();
+        assert!(error.contains("test destination write failed"), "{error}");
     }
 }
