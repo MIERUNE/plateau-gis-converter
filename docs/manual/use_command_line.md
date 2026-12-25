@@ -132,3 +132,12 @@ cargo run --release -- ~/13102_chuo-ku_city_2023_citygml_1_op/udx/bldg/*.gml \
 cargo run --release -- ~/13102_chuo-ku_city_2023_citygml_1_op/udx/bldg/*.gml \
 --sink pmtiles --output ~/data/output/buildings.pmtiles
 ```
+
+MVTの出力先には `metadata.json` も生成されます。`bounds` は実際の空でないタイル全体の外接矩形（西、南、東、北）です。
+独自項目 `geometry_bounds` は、出力されたジオメトリの頂点を経緯度に戻した範囲です。量子化やタイル境界の
+バッファを含むため、入力の範囲と厳密に一致するとは限りません。`minzoom`、
+`maxzoom`、`vector_layers` は実際のタイルから取得します。属性は Number、
+Boolean、String（型が混在する場合も String）です。既存フォルダーを再利用すると、
+以前から残った有効な XYZ タイルも対象になります。今回の入力だけを含めるには新しい
+フォルダーを使用してください。配信 URL は仮定しません。完全な TileJSON 配信用
+設定ではなく、ローカルでデータを確認するためのメタデータです。

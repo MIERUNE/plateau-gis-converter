@@ -1,6 +1,7 @@
 //! Mapbox Vector Tiles (MVT) sink
 
 pub(crate) mod encode;
+mod metadata;
 mod tags;
 
 use std::path::PathBuf;
@@ -123,6 +124,8 @@ impl DataSink for MvtSink {
 
     fn run(&mut self, upstream: Receiver, feedback: &Feedback, schema: &Schema) -> Result<()> {
         validate_vector_tile_schema_crs(schema)?;
+        // In-place tile writes can invalidate a sidecar before the run succeeds.
+        metadata::invalidate(&self.output_path)?;
         run_vector_tile_pipeline(
             &self.output_path,
             "pbf",
@@ -134,6 +137,8 @@ impl DataSink for MvtSink {
                 max_compressed_tile_size: DEFAULT_MAX_COMPRESSED_TILE_SIZE,
             },
             &MvtTileEncoder::for_mvt_directory(),
-        )
+        )?;
+        feedback.ensure_not_canceled()?;
+        metadata::publish(&self.output_path, feedback)
     }
 }
